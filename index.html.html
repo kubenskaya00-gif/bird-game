@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#ffffff">
+<title>Съешь меня</title>
+<style>
+  :root { --pink:#ff4f91; --ink:#252333; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; width:100%; height:100%; overflow:hidden; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:#fff; color:var(--ink); }
+  button { font:inherit; border:0; cursor:pointer; touch-action:manipulation; }
+  #app { width:100%; height:100%; min-height:100%; display:grid; place-items:center; }
+  .screen { width:100%; height:100%; display:none; position:relative; }
+  .screen.active { display:flex; }
+  #menu, #gameover { background:#fff; align-items:center; justify-content:center; flex-direction:column; text-align:center; padding:24px; }
+  h1 { font-size:clamp(2.6rem,10vw,5.2rem); line-height:1; margin:0 0 22px; color:#f34d8c; letter-spacing:-.06em; }
+  .subtitle { font-size:1rem; color:#686575; margin:0 0 28px; max-width:320px; }
+  .main-btn { background:var(--pink); color:white; border-radius:18px; padding:16px 44px; font-weight:800; font-size:1.2rem; box-shadow:0 7px 0 #d93273; min-width:190px; }
+  .main-btn:active { transform:translateY(4px); box-shadow:0 3px 0 #d93273; }
+  .black-btn { background:#252333; color:#fff; border-radius:16px; padding:14px 28px; font-weight:750; min-width:190px; }
+  .secondary-btn { background:#fff; color:#252333; border:2px solid #e8e6ed; border-radius:16px; padding:13px 28px; font-weight:750; min-width:190px; }
+  .help { margin-top:26px; font-size:.9rem; color:#777486; line-height:1.5; }
+  #game { overflow:hidden; background:#83d7f5; touch-action:none; user-select:none; }
+  canvas { width:100%; height:100%; display:block; }
+  .hud { position:absolute; z-index:2; top:max(12px, env(safe-area-inset-top)); left:0; right:0; padding:0 16px; display:flex; align-items:flex-start; justify-content:space-between; pointer-events:none; color:#17334a; font-weight:850; text-shadow:0 1px 0 #fff8; }
+  .score { font-size:clamp(1.15rem,4vw,1.6rem); background:#ffffffd9; border-radius:14px; padding:7px 12px; min-width:84px; }
+  .hearts { font-size:clamp(1.3rem,5vw,1.7rem); letter-spacing:2px; background:#ffffffd9; border-radius:14px; padding:5px 9px; }
+  #pauseBtn { pointer-events:auto; background:#ffffffeb; color:#203448; border-radius:13px; width:44px; height:42px; font-size:1.2rem; font-weight:900; box-shadow:0 2px 7px #17445b22; }
+  .hud-center { position:absolute; left:50%; transform:translateX(-50%); }
+  .overlay { position:absolute; inset:0; z-index:5; display:none; align-items:center; justify-content:center; flex-direction:column; gap:14px; background:#132338a8; color:#fff; text-align:center; padding:24px; }
+  .overlay.show { display:flex; }
+  .overlay h2 { font-size:2.3rem; margin:0 0 8px; }
+  .overlay button { width:min(240px,80vw); }
+  #gameover h2 { color:#f34d8c; font-size:2.7rem; margin:0 0 12px; }
+  .result { font-size:1.2rem; line-height:1.8; margin:0 0 22px; }
+  .tiny { color:#8b8797; font-size:.82rem; margin-top:18px; }
+  @media (min-width:700px) {
+    #game { width:min(100vw, min(100vh * 1.45, 900px)); height:min(100vh, min(100vw / 1.45, 620px)); border-radius:22px; box-shadow:0 12px 45px #22334420; }
+    #app:has(#game.active) { background:#f4f7fa; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <section id="menu" class="screen active">
+    <h1>Съешь меня</h1>
+    <p class="subtitle">Лети, собирай червячков и уворачивайся от синих птиц!</p>
+    <button class="main-btn" id="startBtn">Начать</button>
+    <p class="help">На телефоне: касайся экрана, чтобы лететь вверх.<br>Отпусти — птичка плавно опустится вниз.<br>На компьютере: удерживай <b>Пробел</b>.</p>
+    <p class="tiny">Рекорд сохраняется на этом устройстве</p>
+  </section>
+
+  <section id="game" class="screen" aria-label="Игровое поле">
+    <canvas id="field"></canvas>
+    <div class="hud">
+      <div class="score">★ <span id="score">0</span></div>
+      <div class="hud-center"><button id="pauseBtn" aria-label="Пауза">Ⅱ</button></div>
+      <div class="hearts" id="hearts">❤️❤️❤️</div>
+    </div>
+    <div class="overlay" id="pauseOverlay">
+      <h2>Пауза</h2>
+      <button class="main-btn" id="resumeBtn">Продолжить</button>
+      <button class="secondary-btn" id="pauseMenuBtn">В меню</button>
+    </div>
+  </section>
+
+  <section id="gameover" class="screen">
+    <h2>Ты проиграл</h2>
+    <p class="result">Твой счёт: <b id="finalScore">0</b><br>Рекорд: <b id="bestScore">0</b></p>
+    <button class="black-btn" id="retryBtn">Попробовать еще раз</button>
+    <button class="secondary-btn" id="overMenuBtn" style="margin-top:12px">В меню</button>
+  </section>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const menu = $('menu'), game = $('game'), gameover = $('gameover');
+  const canvas = $('field'), ctx = canvas.getContext('2d');
+  const scoreEl = $('score'), heartsEl = $('hearts');
+  const pauseOverlay = $('pauseOverlay');
+  let W=0,H=0,dpr=1, running=false, paused=false, gameEnded=false;
+  let score=0, lives=3, best=Number(localStorage.getItem('sesh_best')||0);
+  let player, obstacles=[], worms=[], lastTime=0, obstacleTimer=0, wormTimer=0, elapsed=0;
+  let flapPhase=0, invulnerable=0, spaceDown=false, touchDown=false;
+  let audioCtx=null;
+
+  function show(screen) {
+    [menu,game,gameover].forEach(s=>s.classList.remove('active'));
+    screen.classList.add('active');
+  }
+  function resize() {
+    const r=canvas.getBoundingClientRect();
+    dpr=Math.min(window.devicePixelRatio||1,2);
+    W=Math.max(1,r.width); H=Math.max(1,r.height);
+    canvas.width=Math.round(W*dpr); canvas.height=Math.round(H*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    if(player) { player.x=Math.min(W*.22,125); player.y=Math.min(H*.48, H-90); }
+  }
+  window.addEventListener('resize',resize);
+
+  function sound() {
+    try {
+      audioCtx ||= new (window.AudioContext||window.webkitAudioContext)();
+      if(audioCtx.state==='suspended') audioCtx.resume();
+      const osc=audioCtx.createOscillator(), gain=audioCtx.createGain();
+      osc.type='sine'; osc.frequency.setValueAtTime(620,audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(980,audioCtx.currentTime+.08);
+      gain.gain.setValueAtTime(.12,audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+.12);
+      osc.connect(gain); gain.connect(audioCtx.destination); osc.start(); osc.stop(audioCtx.currentTime+.13);
+    } catch(e) {}
+  }
+  function reset() {
+    score=0; lives=3; elapsed=0; obstacleTimer=1.0; wormTimer=.65;
+    obstacles=[]; worms=[]; invulnerable=0; paused=false; gameEnded=false;
+    player={x:Math.min(W*.22,125),y:H*.48,vy:0,r:20};
+    updateHud(); pauseOverlay.classList.remove('show');
+  }
+  function updateHud() {
+    scoreEl.textContent=score;
+    heartsEl.textContent='❤️'.repeat(lives)+'♡'.repeat(3-lives);
+  }
+  function start() {
+    show(game); resize(); reset(); running=true; lastTime=performance.now();
+    requestAnimationFrame(loop);
+  }
+  function toMenu() { running=false; paused=false; spaceDown=false; touchDown=false; reset(); show(menu); }
+  function endGame() {
+    if(gameEnded) return;
+    gameEnded=true; running=false;
+    best=Math.max(best,score); localStorage.setItem('sesh_best',String(best));
+    $('finalScore').textContent=score; $('bestScore').textContent=best;
+    show(gameover);
+  }
+  function pause() { if(!running||gameEnded) return; paused=true; pauseOverlay.classList.add('show'); }
+  function resume() { if(!running||gameEnded) return; paused=false; pauseOverlay.classList.remove('show'); lastTime=performance.now(); requestAnimationFrame(loop); }
+
+  function bird(x,y,scale,color,wing,flip=false) {
+    ctx.save(); ctx.translate(x,y); if(flip) ctx.scale(-1,1); ctx.scale(scale,scale);
+    ctx.fillStyle=color; ctx.beginPath(); ctx.ellipse(0,0,21,15,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=color; ctx.beginPath(); ctx.arc(13,-9,10,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(17,-12,3.8,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#243047'; ctx.beginPath(); ctx.arc(18,-12,1.8,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#ffb33d'; ctx.beginPath(); ctx.moveTo(22,-7); ctx.lineTo(33,-3); ctx.lineTo(22,0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle=flip?'#2879ce':'#d93670';
+    ctx.beginPath(); ctx.ellipse(-3,wing,11,6,-.35,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=color; ctx.beginPath(); ctx.moveTo(-18,-2); ctx.lineTo(-29,-10); ctx.lineTo(-25,3); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  function drawWorm(w) {
+    ctx.save(); ctx.translate(w.x,w.y);
+    ctx.strokeStyle=w.color; ctx.lineWidth=8; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(-10,3); ctx.bezierCurveTo(-7,-8,0,10,5,-2); ctx.bezierCurveTo(8,-8,12,-2,13,2); ctx.stroke();
+    ctx.fillStyle=w.color; ctx.beginPath(); ctx.arc(13,1,4,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(14,-.5,1.1,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+  const wormTypes=[
+    {color:'#ff69ad',points:1},{color:'#49c9f4',points:1},
+    {color:'#f0444f',points:2},{color:'#9b59d0',points:3}
+  ];
+  function spawnObstacle() {
+    if(obstacles.length>=3) return;
+    const gap=Math.max(150,H*.34), margin=55;
+    const center=margin+gap/2+Math.random()*(H-gap-2*margin);
+    const topY=center-gap/2, bottomY=center+gap/2;
+    const fromTop=Math.random()<.5;
+    obstacles.push({x:W+55,y:fromTop?topY-3:bottomY+3,top:fromTop,r:23});
+  }
+  function spawnWorm() {
+    const type=wormTypes[Math.floor(Math.random()*wormTypes.length)];
+    // Keep collectibles in the central playable lane, away from obstacle birds.
+    let y=70+Math.random()*Math.max(40,H-150);
+    for(let tries=0;tries<8;tries++) {
+      if(!obstacles.some(o=>Math.abs(o.x-(W+35))<150 && Math.abs(o.y-y)<65)) break;
+      y=70+Math.random()*Math.max(40,H-150);
+    }
+    worms.push({x:W+35,y,r:13,...type});
+  }
+  function hit(a,b,extra=0) {
+    return Math.hypot(a.x-b.x,a.y-b.y)<a.r+b.r+extra;
+  }
+  function update(dt) {
+    elapsed+=dt;
+    const speed=230+Math.min(190,elapsed*3.1);
+    const gravity=650, lift=-930;
+    player.vy += (spaceDown||touchDown ? lift : gravity)*dt;
+    player.vy=Math.max(-390,Math.min(420,player.vy));
+    player.y+=player.vy*dt;
+    player.y=Math.max(35,Math.min(H-48,player.y));
+    flapPhase+=dt*13;
+    if(invulnerable>0) invulnerable=Math.max(0,invulnerable-dt);
+
+    obstacleTimer-=dt;
+    if(obstacleTimer<=0) { spawnObstacle(); obstacleTimer=Math.max(1.25,2.15-elapsed*.008)+Math.random()*.35; }
+    wormTimer-=dt;
+    if(wormTimer<=0) { spawnWorm(); wormTimer=1.0+Math.random()*.65; }
+
+    obstacles.forEach(o=>o.x-=speed*dt);
+    worms.forEach(w=>w.x-=speed*dt);
+    obstacles=obstacles.filter(o=>o.x>-65);
+    worms=worms.filter(w=>w.x>-35);
+
+    if(invulnerable<=0) {
+      for(const o of obstacles) {
+        if(hit(player,{x:o.x,y:o.y,r:o.r},-4)) {
+          lives--; invulnerable=1.5; updateHud();
+          if(lives<=0) endGame();
+          break;
+        }
+      }
+    }
+    for(let i=worms.length-1;i>=0;i--) {
+      const w=worms[i];
+      if(hit(player,w,1)) { score+=w.points; worms.splice(i,1); updateHud(); sound(); }
+    }
+  }
+  function draw() {
+    // Sky and a simple grass strip are the only background elements.
+    const grassH=Math.max(58,H*.13);
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle='#82d8f5'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#65c94e'; ctx.fillRect(0,H-grassH,W,grassH);
+    ctx.fillStyle='#4caf42'; ctx.fillRect(0,H-grassH,W,7);
+
+    worms.forEach(drawWorm);
+    obstacles.forEach(o=>bird(o.x,o.y,.95,'#3185dc',Math.sin(flapPhase+o.x*.03)*5,!o.top));
+    if(!(invulnerable>0 && Math.floor(invulnerable*12)%2===0))
+      bird(player.x,player.y,1.05,'#f45a91',Math.sin(flapPhase)*7,false);
+  }
+  function loop(now) {
+    if(!running||paused) return;
+    const dt=Math.min((now-lastTime)/1000,.035); lastTime=now;
+    update(dt); draw();
+    if(running&&!paused) requestAnimationFrame(loop);
+  }
+
+  $('startBtn').addEventListener('click',start);
+  $('retryBtn').addEventListener('click',start);
+  $('pauseBtn').addEventListener('click',pause);
+  $('resumeBtn').addEventListener('click',resume);
+  $('pauseMenuBtn').addEventListener('click',toMenu);
+  $('overMenuBtn').addEventListener('click',toMenu);
+  // Only Space controls flight on desktop. No mouse click controls.
+  window.addEventListener('keydown',e=>{
+    if(e.code==='Space' && game.classList.contains('active')) { e.preventDefault(); spaceDown=true; }
+    if(e.code==='Escape' && game.classList.contains('active')) { e.preventDefault(); paused?resume():pause(); }
+  });
+  window.addEventListener('keyup',e=>{ if(e.code==='Space') { e.preventDefault(); spaceDown=false; } });
+  game.addEventListener('pointerdown',e=>{
+    if(e.target.closest('button')) return;
+    if(e.pointerType==='touch') { touchDown=true; e.preventDefault(); }
+  },{passive:false});
+  window.addEventListener('pointerup',e=>{ if(e.pointerType==='touch') touchDown=false; });
+  window.addEventListener('pointercancel',()=>{touchDown=false;});
+  document.addEventListener('visibilitychange',()=>{ if(document.hidden&&running&&!paused) pause(); });
+  resize();
+})();
+</script>
+</body>
+</html>
